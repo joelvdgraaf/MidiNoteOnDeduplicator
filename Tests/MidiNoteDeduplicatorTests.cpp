@@ -1,7 +1,17 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "../Source/MidiNoteDeduplicator.h"
+#include <iostream>
 #include <vector>
+
+class ConsoleTestRunner : public juce::UnitTestRunner
+{
+public:
+    void logMessage(const juce::String& message) override
+    {
+        std::cout << message << std::endl;
+    }
+};
 
 class MidiNoteDeduplicatorUnitTests : public juce::UnitTest
 {
@@ -33,7 +43,8 @@ public:
             expectEquals((int) msgs[0].getVelocity(), 97);
             expectEquals(stamps[0], 10);
 
-            expect(msgs[1].isNoteOn(false));
+            // Check raw MIDI status nibble 0x90 (Note On) is preserved for velocity 0
+            expectEquals((int) (msgs[1].getRawData()[0] & 0xF0), 0x90);
             expectEquals(msgs[1].getNoteNumber(), 62);
             expectEquals((int) msgs[1].getVelocity(), 0);
             expectEquals(stamps[1], 20);
@@ -127,6 +138,36 @@ public:
             expectEquals(d1.getLastCC64Value(), 0);
             expectEquals(d1.getRegisteredNoteCount(), 0);
         }
+
+        beginTest("21-22. Selectable MIDI channel (1-16) and Omni (0)");
+        {
+            MidiNoteDeduplicator d;
+            juce::MidiBuffer in, out;
+
+            d.setTargetChannel(3);
+            expectEquals(d.getTargetChannel(), 3);
+
+            in.addEvent(juce::MidiMessage::controllerEvent(3, 64, 127), 0);
+            in.addEvent(juce::MidiMessage::noteOn(3, 60, (juce::uint8) 100), 1);
+            in.addEvent(juce::MidiMessage::noteOn(3, 60, (juce::uint8) 100), 2);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 3);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 4);
+
+            d.processMidi(in, out);
+            expectEquals(out.getNumEvents(), 4);
+
+            in.clear();
+            out.clear();
+            d.setTargetChannel(0);
+            expectEquals(d.getTargetChannel(), 0);
+
+            in.addEvent(juce::MidiMessage::controllerEvent(5, 64, 127), 0);
+            in.addEvent(juce::MidiMessage::noteOn(2, 64, (juce::uint8) 100), 1);
+            in.addEvent(juce::MidiMessage::noteOn(9, 64, (juce::uint8) 100), 2);
+
+            d.processMidi(in, out);
+            expectEquals(out.getNumEvents(), 2);
+        }
     }
 };
 
@@ -134,7 +175,7 @@ static MidiNoteDeduplicatorUnitTests unitTests;
 
 int main()
 {
-    juce::UnitTestRunner runner;
+    ConsoleTestRunner runner;
     runner.runAllTests();
     for (int i = 0; i < runner.getNumResults(); ++i)
     {

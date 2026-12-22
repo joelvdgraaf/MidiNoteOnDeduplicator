@@ -14,6 +14,22 @@ void MidiNoteDeduplicator::reset() noexcept
     registeredCount.store(0, std::memory_order_relaxed);
 }
 
+void MidiNoteDeduplicator::setTargetChannel(int channel) noexcept
+{
+    const int clamped = (channel < 0) ? 0 : (channel > 16 ? 16 : channel);
+    const int prev = targetChannel.exchange(clamped, std::memory_order_relaxed);
+    if (prev != clamped)
+    {
+        // Reset active sustain/note tracking when switching channel mode to prevent stuck state
+        reset();
+    }
+}
+
+int MidiNoteDeduplicator::getTargetChannel() const noexcept
+{
+    return targetChannel.load(std::memory_order_relaxed);
+}
+
 bool MidiNoteDeduplicator::isSustainOn() const noexcept
 {
     return sustainOn.load(std::memory_order_relaxed);
@@ -44,13 +60,24 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
 {
     output.clear();
 
+    const int activeChannel = targetChannel.load(std::memory_order_relaxed);
+
     for (const auto metadata : input)
     {
         const auto msg = metadata.getMessage();
         const int samplePos = metadata.samplePosition;
+        const int msgChannel = msg.getChannel(); // 1..16 (or 0 for system messages)
 
-        // Only process deduplication logic on MIDI channel 1 (1-based)
-        if (msg.getChannel() != 1)
+        // System messages (channel == 0) always pass through untouched
+        if (msgChannel == 0)
+        {
+            output.addEvent(msg, samplePos);
+            continue;
+        }
+
+        // Check channel filter: 0 = Omni (matches 1..16), 1..16 = exact channel match
+        const bool channelMatches = (activeChannel == 0) || (msgChannel == activeChannel);
+        if (!channelMatches)
         {
             output.addEvent(msg, samplePos);
             continue;
@@ -135,7 +162,7 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
             continue;
         }
 
-        // All other MIDI events (Pitch Bend, Aftertouch, Program Change, Clock, etc.)
+        // All other MIDI events (Pitch Bend, Aftertouch, Program Change, etc.)
         output.addEvent(msg, samplePos);
     }
 }

@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include <memory>
 
 class MidiNoteOnDeduplicatorAudioProcessorEditor : public juce::AudioProcessorEditor,
                                                    private juce::Timer
@@ -20,7 +21,9 @@ private:
 
     juce::Label titleLabel;
     juce::Label channelTitleLabel;
-    juce::Label channelValueLabel;
+    juce::ComboBox channelComboBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> channelAttachment;
+
     juce::Label formatTitleLabel;
     juce::Label formatValueLabel;
     juce::Label sustainTitleLabel;

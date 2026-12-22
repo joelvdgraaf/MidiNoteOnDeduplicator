@@ -1,11 +1,32 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <cmath>
+
+juce::AudioProcessorValueTreeState::ParameterLayout MidiNoteOnDeduplicatorAudioProcessor::createParameterLayout()
+{
+    juce::StringArray choices;
+    choices.add("0 - Omni");
+    for (int ch = 1; ch <= 16; ++ch)
+        choices.add(juce::String(ch));
+
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID { PARAM_MIDI_CHANNEL, 1 },
+        "MIDI Channel",
+        choices,
+        1 // Default index 1 = Channel 1
+    ));
+
+    return { params.begin(), params.end() };
+}
 
 MidiNoteOnDeduplicatorAudioProcessor::MidiNoteOnDeduplicatorAudioProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
-                         .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    midiChannelParam = apvts.getRawParameterValue(PARAM_MIDI_CHANNEL);
     processedMidi.ensureSize(2048);
 }
 
@@ -89,6 +110,12 @@ void MidiNoteOnDeduplicatorAudioProcessor::processBlock(juce::AudioBuffer<float>
     // Clear audio buffers (pure MIDI pass-through/filter, no audio processing)
     buffer.clear();
 
+    if (midiChannelParam != nullptr)
+    {
+        const int selectedChannel = static_cast<int>(std::lround(midiChannelParam->load(std::memory_order_relaxed)));
+        deduplicator.setTargetChannel(selectedChannel);
+    }
+
     if (resetPending.exchange(false, std::memory_order_acquire))
         deduplicator.reset();
 
@@ -106,12 +133,18 @@ juce::AudioProcessorEditor* MidiNoteOnDeduplicatorAudioProcessor::createEditor()
     return new MidiNoteOnDeduplicatorAudioProcessorEditor(*this);
 }
 
-void MidiNoteOnDeduplicatorAudioProcessor::getStateInformation(juce::MemoryBlock&)
+void MidiNoteOnDeduplicatorAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    auto state = apvts.copyState();
+    std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    copyXmlToBinary(*xml, destData);
 }
 
-void MidiNoteOnDeduplicatorAudioProcessor::setStateInformation(const void*, int)
+void MidiNoteOnDeduplicatorAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
+    if (xmlState != nullptr && xmlState->hasTagName(apvts.state.getType()))
+        apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

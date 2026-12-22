@@ -8,6 +8,24 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
     titleLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(titleLabel);
 
+    channelTitleLabel.setText("MIDI Channel", juce::dontSendNotification);
+    channelTitleLabel.setFont(juce::Font(13.0f, juce::Font::bold));
+    channelTitleLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(channelTitleLabel);
+
+    // Populate ComboBox (Item IDs must be >= 1; index 0 -> ID 1 = "0 - Omni", index 1..16 -> ID 2..17 = "1".."16")
+    channelComboBox.addItem("0 - Omni", 1);
+    for (int ch = 1; ch <= 16; ++ch)
+        channelComboBox.addItem(juce::String(ch), ch + 1);
+
+    channelComboBox.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(channelComboBox);
+
+    channelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        audioProcessor.getAPVTS(),
+        MidiNoteOnDeduplicatorAudioProcessor::PARAM_MIDI_CHANNEL,
+        channelComboBox);
+
     auto setupPair = [this](juce::Label& title, const juce::String& titleText, juce::Label& value, const juce::String& initVal)
     {
         title.setText(titleText, juce::dontSendNotification);
@@ -21,7 +39,6 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
         addAndMakeVisible(value);
     };
 
-    setupPair(channelTitleLabel, "MIDI Channel", channelValueLabel, "1");
     setupPair(formatTitleLabel, "Plugin format", formatValueLabel, audioProcessor.getWrapperTypeDescription(audioProcessor.wrapperType));
     setupPair(sustainTitleLabel, "Sustain", sustainValueLabel, "OFF");
     setupPair(cc64TitleLabel, "Last CC64", cc64ValueLabel, "0");
@@ -34,7 +51,7 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
     };
     addAndMakeVisible(resetButton);
 
-    setSize(320, 270);
+    setSize(320, 275);
     startTimerHz(30);
 }
 
@@ -57,15 +74,21 @@ void MidiNoteOnDeduplicatorAudioProcessorEditor::resized()
     titleLabel.setBounds(area.removeFromTop(32));
     area.removeFromTop(8);
 
+    {
+        auto r = area.removeFromTop(26);
+        channelTitleLabel.setBounds(r.removeFromLeft(150));
+        channelComboBox.setBounds(r);
+        area.removeFromTop(4);
+    }
+
     auto row = [&](juce::Label& left, juce::Label& right)
     {
         auto r = area.removeFromTop(26);
-        left.setBounds(r.removeFromLeft(160));
+        left.setBounds(r.removeFromLeft(150));
         right.setBounds(r);
         area.removeFromTop(4);
     };
 
-    row(channelTitleLabel, channelValueLabel);
     row(formatTitleLabel, formatValueLabel);
     row(sustainTitleLabel, sustainValueLabel);
     row(cc64TitleLabel, cc64ValueLabel);
