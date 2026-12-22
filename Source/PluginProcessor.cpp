@@ -4,17 +4,29 @@
 
 juce::AudioProcessorValueTreeState::ParameterLayout MidiNoteOnDeduplicatorAudioProcessor::createParameterLayout()
 {
-    juce::StringArray choices;
-    choices.add("0 - Omni");
-    for (int ch = 1; ch <= 16; ++ch)
-        choices.add(juce::String(ch));
-
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+
+    juce::StringArray channelChoices;
+    channelChoices.add("0 - Omni");
+    for (int ch = 1; ch <= 16; ++ch)
+        channelChoices.add(juce::String(ch));
+
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID { PARAM_MIDI_CHANNEL, 1 },
         "MIDI Channel",
-        choices,
-        1 // Default index 1 = Channel 1
+        channelChoices,
+        1 // Default: Channel 1
+    ));
+
+    juce::StringArray modeChoices;
+    modeChoices.add("Notes");
+    modeChoices.add("Chords");
+
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID { PARAM_MODE, 1 },
+        "Mode",
+        modeChoices,
+        0 // Default: Notes
     ));
 
     return { params.begin(), params.end() };
@@ -27,6 +39,7 @@ MidiNoteOnDeduplicatorAudioProcessor::MidiNoteOnDeduplicatorAudioProcessor()
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     midiChannelParam = apvts.getRawParameterValue(PARAM_MIDI_CHANNEL);
+    modeParam = apvts.getRawParameterValue(PARAM_MODE);
     processedMidi.ensureSize(2048);
 }
 
@@ -107,13 +120,19 @@ void MidiNoteOnDeduplicatorAudioProcessor::processBlock(juce::AudioBuffer<float>
 {
     juce::ScopedNoDenormals noDenormals;
 
-    // Clear audio buffers (pure MIDI pass-through/filter, no audio processing)
     buffer.clear();
 
     if (midiChannelParam != nullptr)
     {
         const int selectedChannel = static_cast<int>(std::lround(midiChannelParam->load(std::memory_order_relaxed)));
         deduplicator.setTargetChannel(selectedChannel);
+    }
+
+    if (modeParam != nullptr)
+    {
+        const int selectedMode = static_cast<int>(std::lround(modeParam->load(std::memory_order_relaxed)));
+        deduplicator.setMode(selectedMode == 1 ? MidiNoteDeduplicator::Mode::Chords
+                                               : MidiNoteDeduplicator::Mode::Notes);
     }
 
     if (resetPending.exchange(false, std::memory_order_acquire))

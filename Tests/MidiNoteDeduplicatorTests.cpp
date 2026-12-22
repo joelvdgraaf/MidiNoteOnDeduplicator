@@ -43,14 +43,13 @@ public:
             expectEquals((int) msgs[0].getVelocity(), 97);
             expectEquals(stamps[0], 10);
 
-            // Check raw MIDI status nibble 0x90 (Note On) is preserved for velocity 0
             expectEquals((int) (msgs[1].getRawData()[0] & 0xF0), 0x90);
             expectEquals(msgs[1].getNoteNumber(), 62);
             expectEquals((int) msgs[1].getVelocity(), 0);
             expectEquals(stamps[1], 20);
         }
 
-        beginTest("4-7. Sustain ON deduplication and Note Off always passed");
+        beginTest("4-7. Notes mode: Sustain ON deduplication and Note Off always passed");
         {
             MidiNoteDeduplicator d;
             juce::MidiBuffer in, out;
@@ -89,11 +88,11 @@ public:
             MidiNoteDeduplicator d;
             juce::MidiBuffer in, out;
             in.addEvent(juce::MidiMessage::controllerEvent(1, 64, 100), 0);
-            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 1);  // PASS
-            in.addEvent(juce::MidiMessage::noteOff(1, 60), 2);                     // PASS
-            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 3);  // BLOCK
-            in.addEvent(juce::MidiMessage::controllerEvent(1, 64, 63), 4);         // Sustain OFF
-            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 5);  // PASS
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 1);
+            in.addEvent(juce::MidiMessage::noteOff(1, 60), 2);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 3);
+            in.addEvent(juce::MidiMessage::controllerEvent(1, 64, 63), 4);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 5);
 
             d.processMidi(in, out);
 
@@ -122,24 +121,30 @@ public:
             expectEquals(out.getNumEvents(), 135);
         }
 
-        beginTest("18-20. Independent instances and Reset behavior");
+        beginTest("18-20. Independent instances and Reset keeps channel & mode");
         {
             MidiNoteDeduplicator d1, d2;
+            d1.setTargetChannel(4);
+            d1.setMode(MidiNoteDeduplicator::Mode::Chords);
+
             juce::MidiBuffer in, out;
-            in.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
-            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 1);
+            in.addEvent(juce::MidiMessage::noteOn(4, 60, (juce::uint8) 100), 0);
+            in.addEvent(juce::MidiMessage::controllerEvent(4, 64, 127), 1);
 
             d1.processMidi(in, out);
             expect(d1.isSustainOn());
+            expectEquals(d1.getRegisteredNoteCount(), 1);
             expect(!d2.isSustainOn());
 
             d1.reset();
             expect(!d1.isSustainOn());
             expectEquals(d1.getLastCC64Value(), 0);
             expectEquals(d1.getRegisteredNoteCount(), 0);
+            expectEquals(d1.getTargetChannel(), 4);
+            expect(d1.getMode() == MidiNoteDeduplicator::Mode::Chords);
         }
 
-        beginTest("21-22. Selectable MIDI channel (1-16) and Omni (0)");
+        beginTest("21-22. Selectable MIDI channel (1-16) and Omni (0) shared pool preserving original channels");
         {
             MidiNoteDeduplicator d;
             juce::MidiBuffer in, out;
@@ -161,12 +166,94 @@ public:
             d.setTargetChannel(0);
             expectEquals(d.getTargetChannel(), 0);
 
-            in.addEvent(juce::MidiMessage::controllerEvent(5, 64, 127), 0);
-            in.addEvent(juce::MidiMessage::noteOn(2, 64, (juce::uint8) 100), 1);
-            in.addEvent(juce::MidiMessage::noteOn(9, 64, (juce::uint8) 100), 2);
+            in.addEvent(juce::MidiMessage::controllerEvent(5, 64, 127), 0); // PASS on ch 5
+            in.addEvent(juce::MidiMessage::noteOn(2, 64, (juce::uint8) 100), 1); // PASS on ch 2
+            in.addEvent(juce::MidiMessage::noteOn(9, 64, (juce::uint8) 100), 2); // BLOCK (shared pool)
+            in.addEvent(juce::MidiMessage::noteOff(7, 64, (juce::uint8) 64), 3); // PASS on ch 7
 
             d.processMidi(in, out);
-            expectEquals(out.getNumEvents(), 2);
+            std::vector<juce::MidiMessage> omniMsgs;
+            for (const auto m : out)
+                omniMsgs.push_back(m.getMessage());
+
+            expectEquals((int) omniMsgs.size(), 3);
+            expectEquals(omniMsgs[0].getChannel(), 5);
+            expectEquals(omniMsgs[1].getChannel(), 2);
+            expectEquals(omniMsgs[2].getChannel(), 7);
+        }
+
+        beginTest("23-27. Chords mode: legato pedaling emits held Chord 2 after CC64 OFF with original channel and velocity");
+        {
+            MidiNoteDeduplicator d;
+            d.setTargetChannel(0); // Also verify Omni channel preservation in Chords legato re-emit
+            d.setMode(MidiNoteDeduplicator::Mode::Chords);
+
+            juce::MidiBuffer in, out;
+            // Chord 1 (C4, E4, G4) played before sustain -> all pass, registeredCount = 0
+            in.addEvent(juce::MidiMessage::noteOn(2, 60, (juce::uint8) 90), 0);
+            in.addEvent(juce::MidiMessage::noteOn(3, 64, (juce::uint8) 95), 1);
+            in.addEvent(juce::MidiMessage::noteOn(4, 67, (juce::uint8) 100), 2);
+            d.processMidi(in, out);
+            expectEquals(out.getNumEvents(), 3);
+            expectEquals(d.getRegisteredNoteCount(), 0);
+
+            // Sustain ON -> registeredCount = 3; release Chord 1; play short passing note 76;
+            // then press Chord 2 (62 on ch 5, 65 on ch 6, 69 on ch 7) while sustain is still ON -> blocked for now
+            in.clear();
+            out.clear();
+            in.addEvent(juce::MidiMessage::controllerEvent(2, 64, 127), 10);
+            in.addEvent(juce::MidiMessage::noteOff(2, 60), 11);
+            in.addEvent(juce::MidiMessage::noteOff(3, 64), 12);
+            in.addEvent(juce::MidiMessage::noteOff(4, 67), 13);
+            in.addEvent(juce::MidiMessage::noteOn(2, 76, (juce::uint8) 110), 14);
+            in.addEvent(juce::MidiMessage::noteOff(2, 76), 15);
+            in.addEvent(juce::MidiMessage::noteOn(5, 62, (juce::uint8) 81), 16);
+            in.addEvent(juce::MidiMessage::noteOn(6, 65, (juce::uint8) 82), 17);
+            in.addEvent(juce::MidiMessage::noteOn(7, 69, (juce::uint8) 83), 18);
+            d.processMidi(in, out);
+
+            expectEquals(out.getNumEvents(), 5);
+            expectEquals(d.getRegisteredNoteCount(), 3);
+
+            // Pedal lift (Sustain OFF) -> CC64=0 passes FIRST, followed by Chord 2 Note Ons with exact channels & velocities!
+            in.clear();
+            out.clear();
+            in.addEvent(juce::MidiMessage::controllerEvent(2, 64, 0), 30);
+            d.processMidi(in, out);
+
+            std::vector<juce::MidiMessage> msgs;
+            for (const auto m : out)
+                msgs.push_back(m.getMessage());
+
+            expectEquals((int) msgs.size(), 4);
+            expect(msgs[0].isController());
+            expectEquals(msgs[0].getControllerNumber(), 64);
+            expectEquals(msgs[0].getControllerValue(), 0);
+            expectEquals(msgs[0].getChannel(), 2);
+
+            expect(msgs[1].isNoteOn(false));
+            expectEquals(msgs[1].getNoteNumber(), 62);
+            expectEquals((int) msgs[1].getVelocity(), 81);
+            expectEquals(msgs[1].getChannel(), 5);
+
+            expect(msgs[2].isNoteOn(false));
+            expectEquals(msgs[2].getNoteNumber(), 65);
+            expectEquals((int) msgs[2].getVelocity(), 82);
+            expectEquals(msgs[2].getChannel(), 6);
+
+            expect(msgs[3].isNoteOn(false));
+            expectEquals(msgs[3].getNoteNumber(), 69);
+            expectEquals((int) msgs[3].getVelocity(), 83);
+            expectEquals(msgs[3].getChannel(), 7);
+            expectEquals(d.getRegisteredNoteCount(), 0);
+
+            // Pedal pressed back down (Sustain ON) -> registers Chord 2 (3 notes) without duplicate Note Ons
+            in.clear();
+            out.clear();
+            in.addEvent(juce::MidiMessage::controllerEvent(2, 64, 127), 40);
+            d.processMidi(in, out);
+            expectEquals(out.getNumEvents(), 1);
+            expectEquals(d.getRegisteredNoteCount(), 3);
         }
     }
 };

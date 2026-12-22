@@ -20,6 +20,11 @@ private:
     MidiNoteOnDeduplicatorAudioProcessor& audioProcessor;
 
     juce::Label titleLabel;
+
+    juce::Label modeTitleLabel;
+    juce::ComboBox modeComboBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAttachment;
+
     juce::Label channelTitleLabel;
     juce::ComboBox channelComboBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> channelAttachment;

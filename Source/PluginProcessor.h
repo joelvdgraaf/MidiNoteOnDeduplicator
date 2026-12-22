@@ -8,6 +8,7 @@ class MidiNoteOnDeduplicatorAudioProcessor : public juce::AudioProcessor
 {
 public:
     static constexpr const char* PARAM_MIDI_CHANNEL = "midiChannel";
+    static constexpr const char* PARAM_MODE = "mode";
 
     MidiNoteOnDeduplicatorAudioProcessor();
     ~MidiNoteOnDeduplicatorAudioProcessor() override = default;
@@ -47,6 +48,7 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float>* midiChannelParam = nullptr;
+    std::atomic<float>* modeParam = nullptr;
 
     MidiNoteDeduplicator deduplicator;
     juce::MidiBuffer processedMidi;

@@ -8,6 +8,9 @@ MidiNoteDeduplicator::MidiNoteDeduplicator() noexcept
 void MidiNoteDeduplicator::reset() noexcept
 {
     keyDown.fill(false);
+    keyVelocity.fill(0);
+    keyChannel.fill(1);
+    pendingChordNote.fill(false);
     noteRegistered.fill(false);
     sustainOn.store(false, std::memory_order_relaxed);
     lastCC64.store(0, std::memory_order_relaxed);
@@ -20,7 +23,6 @@ void MidiNoteDeduplicator::setTargetChannel(int channel) noexcept
     const int prev = targetChannel.exchange(clamped, std::memory_order_relaxed);
     if (prev != clamped)
     {
-        // Reset active sustain/note tracking when switching channel mode to prevent stuck state
         reset();
     }
 }
@@ -28,6 +30,17 @@ void MidiNoteDeduplicator::setTargetChannel(int channel) noexcept
 int MidiNoteDeduplicator::getTargetChannel() const noexcept
 {
     return targetChannel.load(std::memory_order_relaxed);
+}
+
+void MidiNoteDeduplicator::setMode(Mode newMode) noexcept
+{
+    // Seamless switch: preserve active sustain and registered notes
+    mode.store(static_cast<int>(newMode), std::memory_order_relaxed);
+}
+
+MidiNoteDeduplicator::Mode MidiNoteDeduplicator::getMode() const noexcept
+{
+    return static_cast<Mode>(mode.load(std::memory_order_relaxed));
 }
 
 bool MidiNoteDeduplicator::isSustainOn() const noexcept
@@ -61,21 +74,22 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
     output.clear();
 
     const int activeChannel = targetChannel.load(std::memory_order_relaxed);
+    const Mode activeMode = getMode();
 
     for (const auto metadata : input)
     {
         const auto msg = metadata.getMessage();
         const int samplePos = metadata.samplePosition;
-        const int msgChannel = msg.getChannel(); // 1..16 (or 0 for system messages)
+        const int msgChannel = msg.getChannel(); // 1..16 (0 = system message)
 
-        // System messages (channel == 0) always pass through untouched
+        // System messages always pass through untouched
         if (msgChannel == 0)
         {
             output.addEvent(msg, samplePos);
             continue;
         }
 
-        // Check channel filter: 0 = Omni (matches 1..16), 1..16 = exact channel match
+        // Channel filter: 0 = Omni (single shared pool across 1..16), 1..16 = exact channel match
         const bool channelMatches = (activeChannel == 0) || (msgChannel == activeChannel);
         if (!channelMatches)
         {
@@ -86,7 +100,7 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
         // Control Change events (CC0 - CC127)
         if (msg.isController())
         {
-            // Always forward every CC event unchanged
+            // Always forward CC unchanged first (preserves original channel)
             output.addEvent(msg, samplePos);
 
             if (msg.getControllerNumber() == 64)
@@ -100,59 +114,95 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
 
                 if (!prevSustain && newSustain)
                 {
-                    // Transition OFF -> ON: register all currently held keys
+                    // Transition OFF -> ON: register all currently held keys (identical for Notes and Chords)
                     for (size_t note = 0; note < 128; ++note)
                     {
                         if (keyDown[note])
                             noteRegistered[note] = true;
                     }
+                    pendingChordNote.fill(false);
                     updateRegisteredCount();
                 }
                 else if (prevSustain && !newSustain)
                 {
-                    // Transition ON -> OFF: clear registrations, keep keyDown intact
+                    // Transition ON -> OFF: clear registrations
                     noteRegistered.fill(false);
                     registeredCount.store(0, std::memory_order_relaxed);
+
+                    // In Chords mode (legato pedaling): immediately emit Note Ons (with original channel and velocity)
+                    // for any keys that were struck while sustain was ON and are still held down.
+                    if (activeMode == Mode::Chords)
+                    {
+                        for (size_t note = 0; note < 128; ++note)
+                        {
+                            if (keyDown[note] && pendingChordNote[note])
+                            {
+                                const int outCh = (activeChannel == 0) ? keyChannel[note] : activeChannel;
+                                output.addEvent(juce::MidiMessage::noteOn(outCh,
+                                                                          static_cast<int>(note),
+                                                                          keyVelocity[note]),
+                                                samplePos);
+                            }
+                        }
+                    }
+                    pendingChordNote.fill(false);
                 }
             }
             continue;
         }
 
-        // Note Off (0x80) - always forward, never clear noteRegistered while sustain is on
+        // Note Off (0x80) - always forward on original channel, never clear noteRegistered while sustain is on
         if (msg.isNoteOff(false))
         {
             const int note = msg.getNoteNumber();
             if (note >= 0 && note < 128)
-                keyDown[static_cast<size_t>(note)] = false;
+            {
+                const size_t idx = static_cast<size_t>(note);
+                keyDown[idx] = false;
+                pendingChordNote[idx] = false;
+            }
 
             output.addEvent(msg, samplePos);
             continue;
         }
 
-        // Note On (0x90) - including velocity 0 (strictly treated as Note On)
+        // Note On (0x90) - including velocity 0 (strictly treated as Note On), always preserves original channel
         if (msg.isNoteOn(false))
         {
             const int note = msg.getNoteNumber();
             if (note >= 0 && note < 128)
             {
                 const size_t idx = static_cast<size_t>(note);
+                const uint8_t vel = msg.getVelocity();
                 keyDown[idx] = true;
+                keyVelocity[idx] = vel;
+                keyChannel[idx] = msgChannel;
 
                 if (!sustainOn.load(std::memory_order_relaxed))
                 {
-                    // Sustain OFF: always pass through unchanged
+                    // Sustain OFF: always pass through unchanged on original channel
+                    pendingChordNote[idx] = false;
                     output.addEvent(msg, samplePos);
                 }
                 else
                 {
-                    // Sustain ON: pass once per sustain period
-                    if (!noteRegistered[idx])
+                    // Sustain ON:
+                    if (activeMode == Mode::Notes)
                     {
-                        noteRegistered[idx] = true;
-                        updateRegisteredCount();
-                        output.addEvent(msg, samplePos);
+                        // Notes mode: pass each unregistered note once per sustain period on original channel
+                        if (!noteRegistered[idx])
+                        {
+                            noteRegistered[idx] = true;
+                            updateRegisteredCount();
+                            output.addEvent(msg, samplePos);
+                        }
                     }
-                    // else: block duplicate Note On
+                    else
+                    {
+                        // Chords mode: block while sustain is ON, but mark as pending so if still held
+                        // when sustain goes OFF (legato pedaling), it emits right after CC64 < 64 on original channel.
+                        pendingChordNote[idx] = true;
+                    }
                 }
             }
             else

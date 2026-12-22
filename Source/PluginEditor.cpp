@@ -8,12 +8,26 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
     titleLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(titleLabel);
 
+    modeTitleLabel.setText("Mode", juce::dontSendNotification);
+    modeTitleLabel.setFont(juce::Font(13.0f, juce::Font::bold));
+    modeTitleLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(modeTitleLabel);
+
+    modeComboBox.addItem("Notes", 1);
+    modeComboBox.addItem("Chords", 2);
+    modeComboBox.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(modeComboBox);
+
+    modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        audioProcessor.getAPVTS(),
+        MidiNoteOnDeduplicatorAudioProcessor::PARAM_MODE,
+        modeComboBox);
+
     channelTitleLabel.setText("MIDI Channel", juce::dontSendNotification);
     channelTitleLabel.setFont(juce::Font(13.0f, juce::Font::bold));
     channelTitleLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     addAndMakeVisible(channelTitleLabel);
 
-    // Populate ComboBox (Item IDs must be >= 1; index 0 -> ID 1 = "0 - Omni", index 1..16 -> ID 2..17 = "1".."16")
     channelComboBox.addItem("0 - Omni", 1);
     for (int ch = 1; ch <= 16; ++ch)
         channelComboBox.addItem(juce::String(ch), ch + 1);
@@ -39,7 +53,8 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
         addAndMakeVisible(value);
     };
 
-    setupPair(formatTitleLabel, "Plugin format", formatValueLabel, audioProcessor.getWrapperTypeDescription(audioProcessor.wrapperType));
+    setupPair(formatTitleLabel, "Plugin format", formatValueLabel,
+              juce::AudioProcessor::getWrapperTypeDescription(audioProcessor.wrapperType));
     setupPair(sustainTitleLabel, "Sustain", sustainValueLabel, "OFF");
     setupPair(cc64TitleLabel, "Last CC64", cc64ValueLabel, "0");
     setupPair(registeredTitleLabel, "Registered notes", registeredValueLabel, "0");
@@ -51,7 +66,7 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
     };
     addAndMakeVisible(resetButton);
 
-    setSize(320, 275);
+    setSize(320, 305);
     startTimerHz(30);
 }
 
@@ -74,14 +89,7 @@ void MidiNoteOnDeduplicatorAudioProcessorEditor::resized()
     titleLabel.setBounds(area.removeFromTop(32));
     area.removeFromTop(8);
 
-    {
-        auto r = area.removeFromTop(26);
-        channelTitleLabel.setBounds(r.removeFromLeft(150));
-        channelComboBox.setBounds(r);
-        area.removeFromTop(4);
-    }
-
-    auto row = [&](juce::Label& left, juce::Label& right)
+    auto comboRow = [&](juce::Label& left, juce::ComboBox& right)
     {
         auto r = area.removeFromTop(26);
         left.setBounds(r.removeFromLeft(150));
@@ -89,10 +97,21 @@ void MidiNoteOnDeduplicatorAudioProcessorEditor::resized()
         area.removeFromTop(4);
     };
 
-    row(formatTitleLabel, formatValueLabel);
-    row(sustainTitleLabel, sustainValueLabel);
-    row(cc64TitleLabel, cc64ValueLabel);
-    row(registeredTitleLabel, registeredValueLabel);
+    comboRow(modeTitleLabel, modeComboBox);
+    comboRow(channelTitleLabel, channelComboBox);
+
+    auto labelRow = [&](juce::Label& left, juce::Label& right)
+    {
+        auto r = area.removeFromTop(26);
+        left.setBounds(r.removeFromLeft(150));
+        right.setBounds(r);
+        area.removeFromTop(4);
+    };
+
+    labelRow(formatTitleLabel, formatValueLabel);
+    labelRow(sustainTitleLabel, sustainValueLabel);
+    labelRow(cc64TitleLabel, cc64ValueLabel);
+    labelRow(registeredTitleLabel, registeredValueLabel);
 
     area.removeFromTop(10);
     resetButton.setBounds(area.removeFromTop(32).reduced(40, 0));
