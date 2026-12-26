@@ -15,6 +15,7 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
 
     modeComboBox.addItem("Notes", 1);
     modeComboBox.addItem("Chords", 2);
+    modeComboBox.addItem("Bypass", 3);
     modeComboBox.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(modeComboBox);
 
@@ -66,7 +67,7 @@ MidiNoteOnDeduplicatorAudioProcessorEditor::MidiNoteOnDeduplicatorAudioProcessor
     };
     addAndMakeVisible(resetButton);
 
-    setSize(320, 305);
+    setSize(480, 320);
     startTimerHz(30);
 }
 
@@ -120,6 +121,16 @@ void MidiNoteOnDeduplicatorAudioProcessorEditor::resized()
 void MidiNoteOnDeduplicatorAudioProcessorEditor::timerCallback()
 {
     const auto& dedup = audioProcessor.getDeduplicator();
+
+    if (dedup.getMode() == MidiNoteDeduplicator::Mode::Bypass)
+    {
+        sustainValueLabel.setText("BYPASS", juce::dontSendNotification);
+        sustainValueLabel.setColour(juce::Label::textColourId, juce::Colours::orange);
+        cc64ValueLabel.setText("-", juce::dontSendNotification);
+        registeredValueLabel.setText("-", juce::dontSendNotification);
+        return;
+    }
+
     const bool sustain = dedup.isSustainOn();
 
     sustainValueLabel.setText(sustain ? "ON" : "OFF", juce::dontSendNotification);

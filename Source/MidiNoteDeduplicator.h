@@ -11,7 +11,8 @@ public:
     enum class Mode : int
     {
         Notes = 0,
-        Chords = 1
+        Chords = 1,
+        Bypass = 2
     };
 
     MidiNoteDeduplicator() noexcept;
@@ -23,7 +24,7 @@ public:
     void setTargetChannel(int channel) noexcept;
     int getTargetChannel() const noexcept;
 
-    // mode: Notes (default) or Chords (strict freeze on sustain ON + legato chord re-emit on sustain OFF)
+    // mode: Notes (default), Chords (strict freeze on sustain ON + legato chord re-emit on sustain OFF), or Bypass (pass all MIDI untouched)
     void setMode(Mode newMode) noexcept;
     Mode getMode() const noexcept;
 

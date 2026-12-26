@@ -34,8 +34,14 @@ int MidiNoteDeduplicator::getTargetChannel() const noexcept
 
 void MidiNoteDeduplicator::setMode(Mode newMode) noexcept
 {
-    // Seamless switch: preserve active sustain and registered notes
-    mode.store(static_cast<int>(newMode), std::memory_order_relaxed);
+    const int next = static_cast<int>(newMode);
+    const int prev = mode.exchange(next, std::memory_order_relaxed);
+
+    // Clear stale tracking state when entering or leaving Bypass; keep active sustain state between Notes <-> Chords
+    if (prev != next && (newMode == Mode::Bypass || prev == static_cast<int>(Mode::Bypass)))
+    {
+        reset();
+    }
 }
 
 MidiNoteDeduplicator::Mode MidiNoteDeduplicator::getMode() const noexcept
@@ -73,8 +79,17 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
 {
     output.clear();
 
-    const int activeChannel = targetChannel.load(std::memory_order_relaxed);
     const Mode activeMode = getMode();
+
+    // Bypass mode: forward every MIDI event completely unchanged without filtering
+    if (activeMode == Mode::Bypass)
+    {
+        for (const auto metadata : input)
+            output.addEvent(metadata.getMessage(), metadata.samplePosition);
+        return;
+    }
+
+    const int activeChannel = targetChannel.load(std::memory_order_relaxed);
 
     for (const auto metadata : input)
     {

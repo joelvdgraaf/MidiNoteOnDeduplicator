@@ -255,6 +255,39 @@ public:
             expectEquals(out.getNumEvents(), 1);
             expectEquals(d.getRegisteredNoteCount(), 3);
         }
+
+        beginTest("28. Bypass mode: passes all MIDI events untouched without filtering or updating state");
+        {
+            MidiNoteDeduplicator d;
+            d.setMode(MidiNoteDeduplicator::Mode::Bypass);
+            expect(d.getMode() == MidiNoteDeduplicator::Mode::Bypass);
+
+            juce::MidiBuffer in, out;
+            in.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 5);
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 85), 10);
+            in.addEvent(juce::MidiMessage::noteOff(1, 60, (juce::uint8) 64), 15);
+            in.addEvent(juce::MidiMessage::pitchWheel(3, 12000), 20);
+
+            d.processMidi(in, out);
+
+            std::vector<juce::MidiMessage> msgs;
+            std::vector<int> stamps;
+            for (const auto m : out)
+            {
+                msgs.push_back(m.getMessage());
+                stamps.push_back(m.samplePosition);
+            }
+
+            expectEquals((int) msgs.size(), 5);
+            expectEquals((int) msgs[1].getVelocity(), 100);
+            expectEquals(stamps[1], 5);
+            expectEquals((int) msgs[2].getVelocity(), 85);
+            expectEquals(stamps[2], 10);
+            expect(!d.isSustainOn());
+            expectEquals(d.getRegisteredNoteCount(), 0);
+        }
+
     }
 };
 

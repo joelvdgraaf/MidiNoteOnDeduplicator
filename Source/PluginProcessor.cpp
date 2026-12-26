@@ -21,6 +21,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MidiNoteOnDeduplicatorAudioP
     juce::StringArray modeChoices;
     modeChoices.add("Notes");
     modeChoices.add("Chords");
+    modeChoices.add("Bypass");
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID { PARAM_MODE, 1 },
@@ -131,8 +132,13 @@ void MidiNoteOnDeduplicatorAudioProcessor::processBlock(juce::AudioBuffer<float>
     if (modeParam != nullptr)
     {
         const int selectedMode = static_cast<int>(std::lround(modeParam->load(std::memory_order_relaxed)));
-        deduplicator.setMode(selectedMode == 1 ? MidiNoteDeduplicator::Mode::Chords
-                                               : MidiNoteDeduplicator::Mode::Notes);
+        MidiNoteDeduplicator::Mode modeToApply = MidiNoteDeduplicator::Mode::Notes;
+        if (selectedMode == 1)
+            modeToApply = MidiNoteDeduplicator::Mode::Chords;
+        else if (selectedMode == 2)
+            modeToApply = MidiNoteDeduplicator::Mode::Bypass;
+
+        deduplicator.setMode(modeToApply);
     }
 
     if (resetPending.exchange(false, std::memory_order_acquire))
