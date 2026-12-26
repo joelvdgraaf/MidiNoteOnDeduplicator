@@ -15,6 +15,30 @@ public:
         Bypass = 2
     };
 
+    struct KeyState
+    {
+        bool isDown = false;
+        uint8_t velocity = 0;
+        int channel = 1;
+
+        void press(uint8_t vel, int ch) noexcept
+        {
+            isDown = true;
+            velocity = vel;
+            channel = ch;
+        }
+
+        void release() noexcept
+        {
+            isDown = false;
+        }
+
+        void reset() noexcept
+        {
+            *this = KeyState {};
+        }
+    };
+
     MidiNoteDeduplicator() noexcept;
 
     // Clears runtime note/sustain state without altering targetChannel or mode
@@ -35,11 +59,10 @@ public:
     int getRegisteredNoteCount() const noexcept;
 
 private:
-    std::array<bool, 128> keyDown {};
-    std::array<uint8_t, 128> keyVelocity {};
-    std::array<int, 128> keyChannel {};
-    std::array<bool, 128> pendingChordNote {};
-    std::array<bool, 128> noteRegistered {};
+    // Fixed 128-slot arrays indexed by MIDI note number (0..127) for zero-allocation realtime safety
+    std::array<KeyState, 128> keys {};          // Physical keyboard state (pressed, velocity, channel)
+    std::array<bool, 128> registeredNotes {};   // Filter state: already emitted during current sustain period
+    std::array<bool, 128> pendingChordNotes {}; // Filter state: queue for Chords legato pedaling
 
     std::atomic<int> targetChannel { 1 };
     std::atomic<int> mode { static_cast<int>(Mode::Notes) };

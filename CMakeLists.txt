@@ -27,7 +27,6 @@ juce_add_plugin(MidiNoteOnDeduplicator
     IS_MIDI_EFFECT TRUE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
-    JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0
 )
 
 juce_generate_juce_header(MidiNoteOnDeduplicator)

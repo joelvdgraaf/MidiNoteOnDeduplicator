@@ -7,11 +7,12 @@ MidiNoteDeduplicator::MidiNoteDeduplicator() noexcept
 
 void MidiNoteDeduplicator::reset() noexcept
 {
-    keyDown.fill(false);
-    keyVelocity.fill(0);
-    keyChannel.fill(1);
-    pendingChordNote.fill(false);
-    noteRegistered.fill(false);
+    for (auto& key : keys)
+        key.reset();
+
+    registeredNotes.fill(false);
+    pendingChordNotes.fill(false);
+
     sustainOn.store(false, std::memory_order_relaxed);
     lastCC64.store(0, std::memory_order_relaxed);
     registeredCount.store(0, std::memory_order_relaxed);
@@ -67,9 +68,9 @@ int MidiNoteDeduplicator::getRegisteredNoteCount() const noexcept
 void MidiNoteDeduplicator::updateRegisteredCount() noexcept
 {
     int count = 0;
-    for (bool reg : noteRegistered)
+    for (bool isRegistered : registeredNotes)
     {
-        if (reg)
+        if (isRegistered)
             ++count;
     }
     registeredCount.store(count, std::memory_order_relaxed);
@@ -132,16 +133,16 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
                     // Transition OFF -> ON: register all currently held keys (identical for Notes and Chords)
                     for (size_t note = 0; note < 128; ++note)
                     {
-                        if (keyDown[note])
-                            noteRegistered[note] = true;
+                        if (keys[note].isDown)
+                            registeredNotes[note] = true;
                     }
-                    pendingChordNote.fill(false);
+                    pendingChordNotes.fill(false);
                     updateRegisteredCount();
                 }
                 else if (prevSustain && !newSustain)
                 {
                     // Transition ON -> OFF: clear registrations
-                    noteRegistered.fill(false);
+                    registeredNotes.fill(false);
                     registeredCount.store(0, std::memory_order_relaxed);
 
                     // In Chords mode (legato pedaling): immediately emit Note Ons (with original channel and velocity)
@@ -150,31 +151,31 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
                     {
                         for (size_t note = 0; note < 128; ++note)
                         {
-                            if (keyDown[note] && pendingChordNote[note])
+                            if (keys[note].isDown && pendingChordNotes[note])
                             {
-                                const int outCh = (activeChannel == 0) ? keyChannel[note] : activeChannel;
+                                const int outCh = (activeChannel == 0) ? keys[note].channel : activeChannel;
                                 output.addEvent(juce::MidiMessage::noteOn(outCh,
                                                                           static_cast<int>(note),
-                                                                          keyVelocity[note]),
+                                                                          keys[note].velocity),
                                                 samplePos);
                             }
                         }
                     }
-                    pendingChordNote.fill(false);
+                    pendingChordNotes.fill(false);
                 }
             }
             continue;
         }
 
-        // Note Off (0x80) - always forward on original channel, never clear noteRegistered while sustain is on
+        // Note Off (0x80) - always forward on original channel, never clear registeredNotes while sustain is on
         if (msg.isNoteOff(false))
         {
             const int note = msg.getNoteNumber();
             if (note >= 0 && note < 128)
             {
                 const size_t idx = static_cast<size_t>(note);
-                keyDown[idx] = false;
-                pendingChordNote[idx] = false;
+                keys[idx].release();
+                pendingChordNotes[idx] = false;
             }
 
             output.addEvent(msg, samplePos);
@@ -188,15 +189,12 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
             if (note >= 0 && note < 128)
             {
                 const size_t idx = static_cast<size_t>(note);
-                const uint8_t vel = msg.getVelocity();
-                keyDown[idx] = true;
-                keyVelocity[idx] = vel;
-                keyChannel[idx] = msgChannel;
+                keys[idx].press(msg.getVelocity(), msgChannel);
 
                 if (!sustainOn.load(std::memory_order_relaxed))
                 {
                     // Sustain OFF: always pass through unchanged on original channel
-                    pendingChordNote[idx] = false;
+                    pendingChordNotes[idx] = false;
                     output.addEvent(msg, samplePos);
                 }
                 else
@@ -205,9 +203,9 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
                     if (activeMode == Mode::Notes)
                     {
                         // Notes mode: pass each unregistered note once per sustain period on original channel
-                        if (!noteRegistered[idx])
+                        if (!registeredNotes[idx])
                         {
-                            noteRegistered[idx] = true;
+                            registeredNotes[idx] = true;
                             updateRegisteredCount();
                             output.addEvent(msg, samplePos);
                         }
@@ -216,7 +214,7 @@ void MidiNoteDeduplicator::processMidi(const juce::MidiBuffer& input, juce::Midi
                     {
                         // Chords mode: block while sustain is ON, but mark as pending so if still held
                         // when sustain goes OFF (legato pedaling), it emits right after CC64 < 64 on original channel.
-                        pendingChordNote[idx] = true;
+                        pendingChordNotes[idx] = true;
                     }
                 }
             }
